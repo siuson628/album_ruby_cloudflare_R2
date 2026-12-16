@@ -12,12 +12,12 @@ MAX_SIZE = 100 * 1024 * 1024
 
 # --- 儲存後端設定 ---
 # 設定以下四個環境變數即啟用 Cloudflare R2；未設定則退回本機 uploads/ 目錄
-R2_ACCOUNT_ID = ENV['R2_ACCOUNT_ID']
-R2_ACCESS_KEY_ID = ENV['R2_ACCESS_KEY_ID']
-R2_SECRET_ACCESS_KEY = ENV['R2_SECRET_ACCESS_KEY']
-R2_BUCKET = ENV['R2_BUCKET']
+R2_ACCOUNT_ID = ENV['R2_ACCOUNT_ID']&.strip
+R2_ACCESS_KEY_ID = ENV['R2_ACCESS_KEY_ID']&.strip
+R2_SECRET_ACCESS_KEY = ENV['R2_SECRET_ACCESS_KEY']&.strip
+R2_BUCKET = ENV['R2_BUCKET']&.strip
 # 公開網址前綴，例如 https://pub-xxxxxxxx.r2.dev 或你的自訂網域
-R2_PUBLIC_BASE_URL = (ENV['R2_PUBLIC_BASE_URL'] || '').sub(%r{/+\z}, '')
+R2_PUBLIC_BASE_URL = (ENV['R2_PUBLIC_BASE_URL'] || '').strip.sub(%r{/+\z}, '')
 
 USE_R2 = [R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET].all? { |v| v && !v.empty? }
 
