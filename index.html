@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Uploader</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3b82f6'
+                    },
+                    fontFamily: {
+                        sans: ['Inter','system-ui','sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 font-sans">
+    <header class="bg-white shadow-sm">
+        <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+            <h1 class="text-xl font-bold text-primary">Upload Here</h1>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto px-4 py-8">
+        <section class="bg-white rounded-xl shadow-sm p-6">
+            <div class="space-y-4">
+                <label class="block text-sm font-medium text-gray-700">選擇圖片</label>
+                <input id="file-input" type="file" multiple accept="image/*" class="block w-full text-sm text-gray-700">
+                <div class="text-xs text-gray-500">支援 JPG、PNG、GIF、WebP，單檔最大 100MB</div>
+                <div class="flex items-center gap-2">
+                    <input id="folder-input" type="text" placeholder="輸入相簿名稱 (預設 default)" class="flex-1 bg-white border border-gray-300 text-gray-700 py-2 px-3 rounded">
+                    <button id="set-folder-btn" class="text-sm bg-primary hover:bg-blue-600 text-white px-3 py-1.5 rounded">套用相簿</button>
+                </div>
+            </div>
+        </section>
+
+        <section class="mt-8 bg-white rounded-xl shadow-sm p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold text-gray-800">預覽</h2>
+                <div class="flex items-center gap-2">
+                    <button id="load-list-btn" class="text-sm bg-primary hover:bg-blue-600 text-white px-3 py-1.5 rounded">載入伺服器清單</button>
+                    <button id="clear-btn" class="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded">清空</button>
+                </div>
+            </div>
+            <div id="folder-tabs" class="flex flex-wrap gap-2 mb-3"></div>
+            <div id="preview-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+        </section>
+    </main>
+
+    <div id="preview-modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50">
+        <div class="bg-white rounded-lg shadow-lg max-w-3xl w-[90%]">
+            <div class="flex justify-between items-center p-3 border-b">
+                <div>
+                    <div id="preview-name" class="text-sm font-medium text-gray-800"></div>
+                    <div id="preview-size" class="text-xs text-gray-500"></div>
+                </div>
+                <button id="preview-close" class="p-2 text-gray-600 hover:text-gray-800">×</button>
+            </div>
+            <div class="p-3">
+                <img id="preview-image" src="" alt="" class="w-full h-auto rounded">
+            </div>
+        </div>
+    </div>
+
+    <div id="delete-modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50">
+        <div class="bg-white rounded-lg shadow-lg w-[90%] max-w-md">
+            <div class="p-4 border-b text-sm font-medium text-gray-800">確認刪除</div>
+            <div class="p-4 text-sm text-gray-700">確定要刪除這張圖片嗎？此操作不可復原。</div>
+            <div class="p-4 flex justify-end gap-2 border-t">
+                <button id="delete-cancel" class="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded">取消</button>
+                <button id="delete-confirm" class="text-sm bg-red-500 hover:bg-red-600 text-white px-3 py-1.5 rounded">刪除</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let images = [];
+        const fileInput = document.getElementById('file-input');
+        const previewGrid = document.getElementById('preview-grid');
+        const clearBtn = document.getElementById('clear-btn');
+        const previewModal = document.getElementById('preview-modal');
+        const previewImage = document.getElementById('preview-image');
+        const previewName = document.getElementById('preview-name');
+        const previewSize = document.getElementById('preview-size');
+        const previewClose = document.getElementById('preview-close');
+        const deleteModal = document.getElementById('delete-modal');
+        const deleteCancel = document.getElementById('delete-cancel');
+        const deleteConfirm = document.getElementById('delete-confirm');
+        let pendingDelete = null;
+        const folderTabs = document.getElementById('folder-tabs');
+        const folderInput = document.getElementById('folder-input');
+        const setFolderBtn = document.getElementById('set-folder-btn');
+        let activeFolder = 'default';
+        let folders = [];
+        // 'r2' 表示瀏覽器直傳 Cloudflare R2；'local' 表示上傳到伺服器本機磁碟
+        let storageMode = 'local';
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            fileInput.addEventListener('change', () => {
+                if (fileInput.files.length > 0) {
+                    handleFiles(fileInput.files);
+                }
+            });
+            clearBtn.addEventListener('click', clearImages);
+            const loadBtn = document.getElementById('load-list-btn');
+            if (loadBtn) loadBtn.addEventListener('click', loadServerList);
+            await loadConfig();
+            loadServerList();
+            loadFolders();
+
+            setFolderBtn.addEventListener('click', () => {
+                const val = (folderInput.value || '').trim();
+                activeFolder = val && /^[0-9A-Za-z._-]+$/.test(val) ? val : 'default';
+                if (!folders.includes(activeFolder)) folders.push(activeFolder);
+                renderFolders();
+                loadServerList();
+            });
+
+            previewClose.addEventListener('click', closePreview);
+            previewModal.addEventListener('click', (e) => { if (e.target === previewModal) closePreview(); });
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+            deleteCancel.addEventListener('click', closeDeleteConfirm);
+            deleteModal.addEventListener('click', (e) => { if (e.target === deleteModal) closeDeleteConfirm(); });
+            deleteConfirm.addEventListener('click', async () => {
+                if (!pendingDelete) return;
+                await deleteOnServer(pendingDelete);
+                closeDeleteConfirm();
+            });
+        });
+
+        function handleFiles(files) {
+            const MAX_SIZE = 100 * 1024 * 1024;
+            Array.from(files).forEach(file => {
+                if (!file.type.match('image.*')) return;
+                if (file.size > MAX_SIZE) {
+                    alert('檔案過大，最大 100MB');
+                    return;
+                }
+                const item = {
+                    id: generateId(),
+                    name: file.name,
+                    size: formatSize(file.size),
+                    type: file.type,
+                    url: URL.createObjectURL(file),
+                    remoteName: uniqueName(file),
+                    uploadedAt: new Date()
+                };
+                images.push(item);
+                renderItem(item);
+                const info = document.getElementById(`server-${item.id}`);
+                if (info) info.textContent = '上傳中…';
+                if (storageMode === 'r2') {
+                    uploadDirect(file, item);
+                } else {
+                    uploadMultipart(file, item);
+                }
+            });
+            fileInput.value = '';
+        }
+
+        async function loadConfig() {
+            try {
+                const res = await fetch('/api/config');
+                if (res.ok) {
+                    const cfg = await res.json();
+                    storageMode = cfg.storage === 'r2' ? 'r2' : 'local';
+                }
+            } catch (e) {
+            }
+        }
+
+        // 產生不易碰撞的物件名稱，避免多人同時上傳覆蓋
+        function uniqueName(file) {
+            const dot = file.name.lastIndexOf('.');
+            const raw = dot > -1 ? file.name.slice(dot + 1).toLowerCase() : '';
+            const ext = raw.replace(/[^a-z0-9]/g, '') || 'bin';
+            return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        }
+
+        // 取得 presigned URL 後由瀏覽器直接 PUT 到 R2，不耗用伺服器記憶體
+        async function uploadDirect(file, item) {
+            const markSaved = (url, folder) => {
+                item.serverUrl = url;
+                item.folder = folder;
+                const info = document.getElementById(`server-${item.id}`);
+                if (info) info.innerHTML = `<a class="text-primary hover:underline" href="${url}" target="_blank">已保存：${url}</a>`;
+                const del = document.getElementById(`del-${item.id}`);
+                if (del) {
+                    del.style.display = 'inline-block';
+                }
+                if (!folders.includes(folder)) { folders.push(folder); renderFolders(); }
+            };
+            const markFailed = (msg) => {
+                const info = document.getElementById(`server-${item.id}`);
+                if (info) info.textContent = msg;
+            };
+            try {
+                const type = file.type || 'application/octet-stream';
+                const pres = await fetch('/api/presign', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ folder: activeFolder, filename: item.remoteName, type: type })
+                });
+                const pj = await pres.json();
+                if (!pres.ok || !pj.uploadUrl) { markFailed('保存失敗'); return; }
+
+                const put = await fetch(pj.uploadUrl, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': type },
+                    body: file
+                });
+                if (!put.ok) { markFailed('保存失敗'); return; }
+                markSaved(pj.url, pj.folder || activeFolder);
+            } catch (e) {
+                markFailed('保存失敗');
+            }
+        }
+
+        function renderItem(item) {
+            const el = document.createElement('div');
+            el.className = 'rounded-lg overflow-hidden border border-gray-200';
+            el.dataset.id = item.id;
+            el.innerHTML = `
+                <img src="${item.url}" alt="${item.name}" class="w-full h-36 object-cover">
+                <div class="p-2">
+                    <div class="text-sm text-gray-800 truncate">${item.name}</div>
+                    <div class="text-xs text-gray-500">${item.size}</div>
+                    <div class="mt-1 text-xs" id="server-${item.id}"></div>
+                    <div class="mt-2">
+                        <button class="text-xs bg-red-100 hover:bg-red-200 text-red-700 px-2 py-1 rounded" id="del-${item.id}" style="display:none">刪除</button>
+                        <button class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded ml-2" id="dl-${item.id}">下載</button>
+                    </div>
+                </div>
+            `;
+            previewGrid.appendChild(el);
+
+            const imgEl = el.querySelector('img');
+            if (imgEl) imgEl.addEventListener('click', () => openPreview(item));
+            const dlBtn = document.getElementById(`dl-${item.id}`);
+            if (dlBtn) dlBtn.onclick = () => downloadItem(item);
+            const delBtn = document.getElementById(`del-${item.id}`);
+            if (delBtn) delBtn.onclick = () => openDeleteConfirm(item);
+        }
+
+        function openPreview(item) {
+            const src = item.serverUrl || item.url;
+            previewImage.src = src;
+            previewName.textContent = item.name;
+            previewSize.textContent = item.size;
+            previewModal.classList.remove('hidden');
+            previewModal.classList.add('flex');
+        }
+
+        function closePreview() {
+            previewModal.classList.add('hidden');
+            previewModal.classList.remove('flex');
+            previewImage.src = '';
+        }
+
+        async function uploadMultipart(file, item) {
+            try {
+                const fd = new FormData();
+                fd.append('file', file, item.name);
+                fd.append('folder', activeFolder);
+                const res = await fetch('/api/upload', { method: 'POST', body: fd });
+                const json = await res.json();
+                if (res.ok && json.url) {
+                    item.serverUrl = json.url;
+                    item.folder = json.folder || activeFolder;
+                    item.remoteName = json.url.split('/').pop();
+                    const info = document.getElementById(`server-${item.id}`);
+                    if (info) info.innerHTML = `<a class="text-primary hover:underline" href="${json.url}" target="_blank">已保存：${json.url}</a>`;
+                    const del = document.getElementById(`del-${item.id}`);
+                    if (del) {
+                        del.style.display = 'inline-block';
+                        del.onclick = () => openDeleteConfirm(item);
+                    }
+                    if (!folders.includes(item.folder)) { folders.push(item.folder); renderFolders(); }
+                } else {
+                    const info = document.getElementById(`server-${item.id}`);
+                    if (info) info.textContent = '保存失敗';
+                }
+            } catch (e) {
+                const info = document.getElementById(`server-${item.id}`);
+                if (info) info.textContent = '保存失敗';
+            }
+        }
+
+        function openDeleteConfirm(item) {
+            pendingDelete = item;
+            deleteModal.classList.remove('hidden');
+            deleteModal.classList.add('flex');
+        }
+
+        function closeDeleteConfirm() {
+            pendingDelete = null;
+            deleteModal.classList.add('hidden');
+            deleteModal.classList.remove('flex');
+        }
+
+        async function deleteOnServer(item) {
+            const folder = item.folder || activeFolder;
+            const fname = item.remoteName || (item.serverUrl ? item.serverUrl.split('/').pop() : null);
+            if (!fname) return;
+            const res = await fetch(`/api/image/${encodeURIComponent(folder)}/${encodeURIComponent(fname)}`, { method: 'DELETE' });
+            if (res.ok) {
+                const card = document.querySelector(`[data-id="${item.id}"]`);
+                if (card) card.remove();
+                images = images.filter(i => i.id !== item.id);
+            }
+        }
+
+        function downloadItem(item) {
+            const url = item.serverUrl || item.url;
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = item.name || 'image';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();                
+        }
+
+        async function loadServerList() {
+            const res = await fetch(`/api/list?folder=${encodeURIComponent(activeFolder)}`);
+            if (!res.ok) return;                                                                                                                                                                                                                             
+            const list = await res.json();
+            previewGrid.innerHTML = '';
+            images = [];
+            list.forEach(f => {
+                const item = {
+                    id: generateId(),
+                    name: f.name,
+                    size: formatSize(f.size),
+                    type: 'image/*',
+                    url: f.url,
+                    serverUrl: f.url,
+                    remoteName: f.name,
+                    uploadedAt: new Date(f.mtime),
+                    folder: f.folder || activeFolder
+                };
+                images.push(item);
+                renderItem(item);
+                const del = document.getElementById(`del-${item.id}`);
+                if (del) {
+                    del.style.display = 'inline-block';
+                    del.onclick = () => openDeleteConfirm(item);
+                }
+                const info = document.getElementById(`server-${item.id}`);
+                if (info) info.innerHTML = `<a class="text-primary hover:underline" href="${item.serverUrl}" target="_blank">已保存：${item.serverUrl}</a>`;
+            });
+        }
+
+        async function loadFolders() {
+            const res = await fetch('/api/folders');
+            if (!res.ok) return;
+            folders = await res.json();
+            if (!folders.includes(activeFolder)) folders.push(activeFolder);
+            renderFolders();
+        }
+
+        function renderFolders() {
+            folderTabs.innerHTML = '';
+            folders.sort().forEach(name => {
+                const btn = document.createElement('button');
+                btn.className = `text-xs px-3 py-1.5 rounded border ${name===activeFolder? 'bg-primary text-white border-primary' : 'bg-white text-gray-700 border-gray-300'}`;
+                btn.textContent = name;
+                btn.onclick = () => { activeFolder = name; loadServerList(); renderFolders(); };
+                folderTabs.appendChild(btn);
+            });
+            const addBtn = document.createElement('button');
+            addBtn.className = 'text-xs px-3 py-1.5 rounded border bg-green-500 text-white border-green-500';
+            addBtn.textContent = '+ 新增相簿';
+            addBtn.onclick = async () => {
+                const name = prompt('輸入相簿名稱（英數、._-）');
+                if (!name) return;
+                const trimmed = name.trim();
+                if (!/^[0-9A-Za-z._-]+$/.test(trimmed)) { alert('名稱不合法'); return; }
+                const res = await fetch('/api/folders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ folder: trimmed })
+                });
+                if (res.ok) {
+                    if (!folders.includes(trimmed)) folders.push(trimmed);
+                    activeFolder = trimmed;
+                    renderFolders();
+                    loadServerList();
+                } else {
+                    alert('建立相簿失敗');
+                }
+            };
+            folderTabs.appendChild(addBtn);
+        }
+
+        function clearImages() {
+            images = [];
+            previewGrid.innerHTML = '';
+        }
+
+        function generateId() {
+            return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        }
+
+        function formatSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / 1048576).toFixed(1) + ' MB';
+        }
+    </script>
+</body>
+</html>

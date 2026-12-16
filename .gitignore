@@ -1,0 +1,3 @@
+# 本機上傳的圖片不入版控（部署時改用 Cloudflare R2 儲存）
+/uploads/
+.DS_Store
