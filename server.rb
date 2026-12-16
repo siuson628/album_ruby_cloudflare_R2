@@ -30,6 +30,11 @@ if USE_R2
     endpoint: "https://#{R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
   )
   S3_PRESIGNER = Aws::S3::Presigner.new(client: S3_CLIENT)
+
+  # 啟動時檢查憑證格式，避免之後只看到 R2 回傳的模糊錯誤
+  warn "[R2] R2_ACCESS_KEY_ID 長度為 #{R2_ACCESS_KEY_ID.length}（R2 應為 32 字元）" unless R2_ACCESS_KEY_ID.length == 32
+  warn "[R2] R2_SECRET_ACCESS_KEY 長度為 #{R2_SECRET_ACCESS_KEY.length}（R2 應為 64 字元）" unless R2_SECRET_ACCESS_KEY.length == 64
+  warn "[R2] 已啟用 Cloudflare R2 模式，bucket=#{R2_BUCKET}"
 else
   FileUtils.mkdir_p(UPLOADS_DIR)
 end
@@ -190,7 +195,7 @@ server.mount_proc '/api/presign' do |req, res|
   rescue => e
     res.status = 500
     res['Content-Type'] = 'application/json'
-    res.body = JSON.dump({ error: 'Server error' })
+    res.body = JSON.dump({ error: e.class.name, message: e.message })
   end
 end
 
@@ -280,10 +285,10 @@ server.mount_proc '/api/upload' do |req, res|
         res.body = JSON.dump({ url: url, name: name, size: decoded.bytesize, folder: folder })
       end
     end
-  rescue
+  rescue => e
     res.status = 500
     res['Content-Type'] = 'application/json'
-    res.body = JSON.dump({ error: 'Server error' })
+    res.body = JSON.dump({ error: e.class.name, message: e.message })
   end
 end
 
@@ -294,16 +299,26 @@ server.mount_proc '/api/list' do |req, res|
     res.body = JSON.dump({ error: 'Method Not Allowed' })
     next
   end
-  folder = normalize_folder(req.query['folder'])
   res['Content-Type'] = 'application/json'
-  res.body = JSON.dump(storage_list(folder))
+  begin
+    folder = normalize_folder(req.query['folder'])
+    res.body = JSON.dump(storage_list(folder))
+  rescue => e
+    res.status = 500
+    res.body = JSON.dump({ error: e.class.name, message: e.message })
+  end
 end
 
 server.mount_proc '/api/folders' do |req, res|
   case req.request_method
   when 'GET'
     res['Content-Type'] = 'application/json'
-    res.body = JSON.dump(storage_folders)
+    begin
+      res.body = JSON.dump(storage_folders)
+    rescue => e
+      res.status = 500
+      res.body = JSON.dump({ error: e.class.name, message: e.message })
+    end
   when 'POST'
     folder = nil
     ct = req['content-type'] || ''
