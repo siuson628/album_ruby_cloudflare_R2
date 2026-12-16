@@ -183,8 +183,9 @@ server.mount_proc '/api/presign' do |req, res|
     end
 
     key = object_key(folder, filename)
-    upload_url = S3_PRESIGNER.presign_url(
-      http_method: :put,
+    # Aws::S3::Presigner 的正確方法為 presigned_url，第一個參數是 S3 操作名稱
+    upload_url = S3_PRESIGNER.presigned_url(
+      :put_object,
       bucket: R2_BUCKET,
       key: key,
       expires_in: 900,
